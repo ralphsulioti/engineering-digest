@@ -74,6 +74,14 @@ class Article:
         return article_id(self.url)
 
 
+@dataclass(frozen=True)
+class FeedValidators:
+    """The ETag and Last-Modified values a feed last sent, for a conditional request."""
+
+    etag: str | None = None
+    last_modified: str | None = None
+
+
 def open_database(root: Path = PROJECT_ROOT) -> sqlite3.Connection:
     """Open data/digest.db under `root`, creating the folder, file and tables if they're missing."""
     path = root / DATABASE_FILE
@@ -105,3 +113,45 @@ def store_articles(connection: sqlite3.Connection, articles: Iterable[Article]) 
             ),
         )
     return cursor.rowcount
+
+
+def feed_validators(connection: sqlite3.Connection, source_id: str) -> FeedValidators:
+    """The validators stored for `source_id`; empty if it has never been fetched."""
+    row: tuple[str | None, str | None] | None = connection.execute(
+        "SELECT etag, last_modified FROM source_health WHERE source_id = ?",
+        (source_id,),
+    ).fetchone()
+    return FeedValidators(*row) if row else FeedValidators()
+
+
+def record_success(
+    connection: sqlite3.Connection,
+    source_id: str,
+    validators: FeedValidators,
+    now: datetime,
+) -> None:
+    """Record a successful fetch of `source_id`: store its validators and clear its failures."""
+    with connection:
+        connection.execute(
+            "INSERT INTO source_health (source_id, etag, last_modified,"
+            " last_success_at, consecutive_failures, last_error)"
+            " VALUES (?, ?, ?, ?, 0, NULL)"
+            " ON CONFLICT (source_id) DO UPDATE SET etag = excluded.etag,"
+            " last_modified = excluded.last_modified,"
+            " last_success_at = excluded.last_success_at,"
+            " consecutive_failures = 0, last_error = NULL",
+            (source_id, validators.etag, validators.last_modified, now.isoformat()),
+        )
+
+
+def record_failure(connection: sqlite3.Connection, source_id: str, error: str) -> None:
+    """Record a failed fetch of `source_id`: count it and keep `error`."""
+    with connection:
+        connection.execute(
+            "INSERT INTO source_health (source_id, consecutive_failures, last_error)"
+            " VALUES (?, 1, ?)"
+            " ON CONFLICT (source_id) DO UPDATE SET"
+            " consecutive_failures = consecutive_failures + 1,"
+            " last_error = excluded.last_error",
+            (source_id, error),
+        )
