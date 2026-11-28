@@ -43,6 +43,16 @@ class Topic(_ConfigModel):
     keywords: tuple[str, ...]
 
 
+class ScoreWeights(_ConfigModel):
+    relevance: float = Field(ge=0)
+    credibility: float = Field(ge=0)
+
+
+class Scoring(_ConfigModel):
+    min_score: float = Field(ge=0, le=1)
+    weights: ScoreWeights
+
+
 class Preferences(_ConfigModel):
     """The contents of config/preferences.yaml."""
 
@@ -51,6 +61,7 @@ class Preferences(_ConfigModel):
     topics: dict[str, Topic]
     exclude_keywords: tuple[str, ...]
     skip_prerelease_versions: bool
+    scoring: Scoring
 
 
 class _SourcesFile(_ConfigModel):

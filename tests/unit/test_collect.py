@@ -1,24 +1,15 @@
 import sqlite3
-from collections.abc import Callable, Iterator
-from contextlib import closing
+from collections.abc import Callable
 from datetime import UTC, datetime
 from pathlib import Path
 
 import httpx
-import pytest
 from pydantic import HttpUrl
 
 from engineering_digest.collect import SourceResult, collect
 from engineering_digest.settings import Source
-from engineering_digest.storage import open_database
 
 type Handler = Callable[[httpx.Request], httpx.Response]
-
-
-@pytest.fixture
-def connection(tmp_path: Path) -> Iterator[sqlite3.Connection]:
-    with closing(open_database(tmp_path)) as connection:
-        yield connection
 
 
 def source(source_id: str) -> Source:

@@ -3,7 +3,7 @@
 import sqlite3
 from collections.abc import Iterable
 from dataclasses import dataclass
-from datetime import datetime
+from datetime import UTC, datetime
 from pathlib import Path
 
 from engineering_digest.normalize import article_id, clean_url
@@ -73,6 +73,10 @@ class Article:
     def id(self) -> str:
         return article_id(self.url)
 
+    @property
+    def published_or_fetched_at(self) -> datetime:
+        return self.published_at or self.fetched_at
+
 
 @dataclass(frozen=True)
 class FeedValidators:
@@ -113,6 +117,30 @@ def store_articles(connection: sqlite3.Connection, articles: Iterable[Article]) 
             ),
         )
     return cursor.rowcount
+
+
+def articles_published_between(
+    connection: sqlite3.Connection, start: datetime, end: datetime
+) -> list[Article]:
+    """The articles published (or, with no date, fetched) from `start` up to `end`, oldest first."""
+    # Stored times are UTC text, which sorts in time order against other UTC text.
+    rows: list[tuple[str, str, str, str | None, str, str]] = connection.execute(
+        "SELECT source_id, title, url, published_at, fetched_at, snippet FROM ("
+        " SELECT *, coalesce(published_at, fetched_at) AS dated_at FROM articles)"
+        " WHERE dated_at >= ? AND dated_at < ? ORDER BY dated_at",
+        (start.astimezone(UTC).isoformat(), end.astimezone(UTC).isoformat()),
+    ).fetchall()
+    return [
+        Article(
+            source_id=source_id,
+            title=title,
+            url=url,
+            published_at=datetime.fromisoformat(published) if published else None,
+            fetched_at=datetime.fromisoformat(fetched),
+            snippet=snippet,
+        )
+        for source_id, title, url, published, fetched, snippet in rows
+    ]
 
 
 def feed_validators(connection: sqlite3.Connection, source_id: str) -> FeedValidators:
