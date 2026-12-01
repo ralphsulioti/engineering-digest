@@ -12,7 +12,9 @@ PROJECT_ROOT: Path = Path(__file__).resolve().parents[2]
 SOURCES_FILE = Path("config/sources.yaml")
 PREFERENCES_FILE = Path("config/preferences.yaml")
 LOCAL_FILE = Path("config/local.yaml")
+LOCAL_EXAMPLE_FILE = Path("config/local.example.yaml")
 ENV_FILE = Path(".env")
+ENV_EXAMPLE_FILE = Path(".env.example")
 
 type YamlMapping = dict[str, Any]
 
@@ -43,6 +45,16 @@ class Topic(_ConfigModel):
     keywords: tuple[str, ...]
 
 
+class ScoreWeights(_ConfigModel):
+    relevance: float = Field(ge=0)
+    credibility: float = Field(ge=0)
+
+
+class Scoring(_ConfigModel):
+    min_score: float = Field(ge=0, le=1)
+    weights: ScoreWeights
+
+
 class Preferences(_ConfigModel):
     """The contents of config/preferences.yaml."""
 
@@ -51,6 +63,7 @@ class Preferences(_ConfigModel):
     topics: dict[str, Topic]
     exclude_keywords: tuple[str, ...]
     skip_prerelease_versions: bool
+    scoring: Scoring
 
 
 class _SourcesFile(_ConfigModel):

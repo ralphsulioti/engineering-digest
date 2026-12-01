@@ -6,15 +6,6 @@ import pytest
 from engineering_digest.settings import PROJECT_ROOT, ConfigError, load_settings
 
 
-@pytest.fixture
-def root(tmp_path: Path) -> Path:
-    """A project root holding copies of the committed sources.yaml and preferences.yaml."""
-    (tmp_path / "config").mkdir()
-    for name in ("sources.yaml", "preferences.yaml"):
-        shutil.copy(PROJECT_ROOT / "config" / name, tmp_path / "config" / name)
-    return tmp_path
-
-
 def write(path: Path, text: str) -> None:
     path.write_text(text, encoding="utf-8")
 
@@ -69,6 +60,18 @@ def test_unknown_source_topic_names_the_source(root: Path) -> None:
     )
 
     with pytest.raises(ConfigError, match="'Example Feed' lists topics .*: ai-codng"):
+        load_settings(root)
+
+
+def test_a_min_score_above_1_names_the_file(root: Path) -> None:
+    preferences = root / "config/preferences.yaml"
+    text = preferences.read_text(encoding="utf-8")
+    write(preferences, text.replace("min_score: 0.55", "min_score: 1.5"))
+
+    with pytest.raises(
+        ConfigError,
+        match="^config/preferences.yaml: scoring.min_score: Input should be less than",
+    ):
         load_settings(root)
 
 

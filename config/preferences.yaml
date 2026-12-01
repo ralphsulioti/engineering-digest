@@ -44,3 +44,10 @@ exclude_keywords: [webinar, sponsored, Program Committee, QCon, Dev Summit, Quot
 
 # Release feeds publish alphas, betas and release candidates; only final releases are kept.
 skip_prerelease_versions: true
+
+# Every article scoring at least min_score goes in. score() in ranking.py says how the weights combine.
+scoring:
+  min_score: 0.55
+  weights:
+    relevance: 0.65
+    credibility: 0.35
