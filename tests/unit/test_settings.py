@@ -6,15 +6,6 @@ import pytest
 from engineering_digest.settings import PROJECT_ROOT, ConfigError, load_settings
 
 
-@pytest.fixture
-def root(tmp_path: Path) -> Path:
-    """A project root holding copies of the committed sources.yaml and preferences.yaml."""
-    (tmp_path / "config").mkdir()
-    for name in ("sources.yaml", "preferences.yaml"):
-        shutil.copy(PROJECT_ROOT / "config" / name, tmp_path / "config" / name)
-    return tmp_path
-
-
 def write(path: Path, text: str) -> None:
     path.write_text(text, encoding="utf-8")
 

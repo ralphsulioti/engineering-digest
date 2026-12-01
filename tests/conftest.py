@@ -1,3 +1,4 @@
+import shutil
 import socket
 import sqlite3
 from collections.abc import Iterator
@@ -6,7 +7,17 @@ from pathlib import Path
 
 import pytest
 
-from engineering_digest.settings import Preferences, ScoreWeights, Scoring, Topic
+from engineering_digest.settings import (
+    ENV_EXAMPLE_FILE,
+    LOCAL_EXAMPLE_FILE,
+    PREFERENCES_FILE,
+    PROJECT_ROOT,
+    SOURCES_FILE,
+    Preferences,
+    ScoreWeights,
+    Scoring,
+    Topic,
+)
 from engineering_digest.storage import open_database
 
 
@@ -26,6 +37,15 @@ def block_network(monkeypatch: pytest.MonkeyPatch) -> None:
 def no_api_key_from_environment(monkeypatch: pytest.MonkeyPatch) -> None:
     """Keep a real ANTHROPIC_API_KEY in the environment out of the tests."""
     monkeypatch.delenv("ANTHROPIC_API_KEY", raising=False)
+
+
+@pytest.fixture
+def root(tmp_path: Path) -> Path:
+    """A project root holding copies of the committed config and example files."""
+    for file in (SOURCES_FILE, PREFERENCES_FILE, LOCAL_EXAMPLE_FILE, ENV_EXAMPLE_FILE):
+        (tmp_path / file).parent.mkdir(exist_ok=True)
+        shutil.copyfile(PROJECT_ROOT / file, tmp_path / file)
+    return tmp_path
 
 
 @pytest.fixture

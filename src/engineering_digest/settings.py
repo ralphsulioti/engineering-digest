@@ -12,7 +12,9 @@ PROJECT_ROOT: Path = Path(__file__).resolve().parents[2]
 SOURCES_FILE = Path("config/sources.yaml")
 PREFERENCES_FILE = Path("config/preferences.yaml")
 LOCAL_FILE = Path("config/local.yaml")
+LOCAL_EXAMPLE_FILE = Path("config/local.example.yaml")
 ENV_FILE = Path(".env")
+ENV_EXAMPLE_FILE = Path(".env.example")
 
 type YamlMapping = dict[str, Any]
 
