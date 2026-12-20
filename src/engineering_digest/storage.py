@@ -1,10 +1,12 @@
-"""The SQLite database in data/digest.db: articles, source health and digests."""
+"""The SQLite database in data/digest.db: articles, source health, the LLM's results and digests."""
 
+import json
 import sqlite3
-from collections.abc import Iterable
-from dataclasses import dataclass
+from collections.abc import Collection, Iterable, Mapping
+from dataclasses import astuple, dataclass, fields
 from datetime import UTC, datetime
 from pathlib import Path
+from typing import Any, Literal
 
 from engineering_digest.normalize import article_id, clean_url
 from engineering_digest.settings import PROJECT_ROOT
@@ -51,7 +53,35 @@ CREATE TABLE IF NOT EXISTS digest_items (
     rating TEXT CHECK (rating IN ('useful', 'meh', 'known')),
     PRIMARY KEY (digest_id, article_id)
 ) STRICT;
+
+-- The LLM's work, keyed so that a rerun with the same model and prompt never pays for it twice.
+CREATE TABLE IF NOT EXISTS assessments (
+    article_id TEXT NOT NULL REFERENCES articles (id),
+    model TEXT NOT NULL,
+    prompt_version TEXT NOT NULL,
+    topic TEXT NOT NULL,
+    relevance INTEGER NOT NULL CHECK (relevance BETWEEN 1 AND 5),
+    impact INTEGER NOT NULL CHECK (impact BETWEEN 1 AND 5),
+    reason TEXT NOT NULL,
+    created_at TEXT NOT NULL,
+    PRIMARY KEY (article_id, model, prompt_version)
+) STRICT;
+
+CREATE TABLE IF NOT EXISTS summaries (
+    article_id TEXT NOT NULL REFERENCES articles (id),
+    model TEXT NOT NULL,
+    prompt_version TEXT NOT NULL,
+    headline TEXT NOT NULL,
+    what_happened TEXT NOT NULL,
+    why_it_matters TEXT NOT NULL,
+    action TEXT NOT NULL CHECK (action IN ('try', 'investigate', 'monitor')),
+    caveats TEXT NOT NULL,
+    created_at TEXT NOT NULL,
+    PRIMARY KEY (article_id, model, prompt_version)
+) STRICT;
 """
+
+type Action = Literal["try", "investigate", "monitor"]
 
 
 @dataclass(frozen=True)
@@ -76,6 +106,31 @@ class Article:
     @property
     def published_or_fetched_at(self) -> datetime:
         return self.published_at or self.fetched_at
+
+
+@dataclass(frozen=True)
+class Assessment:
+    """The LLM's rating of one article: its topic's id, relevance and impact (1-5) and why."""
+
+    topic: str
+    relevance: int
+    impact: int
+    reason: str
+
+
+@dataclass(frozen=True)
+class Summary:
+    """The LLM's digest entry for one item."""
+
+    headline: str
+    what_happened: str
+    why_it_matters: str
+    action: Action
+    caveats: str
+
+
+# Each LLM result type's table; its columns are the type's fields.
+_RESULT_TABLES: dict[type, str] = {Assessment: "assessments", Summary: "summaries"}
 
 
 @dataclass(frozen=True)
@@ -182,4 +237,45 @@ def record_failure(connection: sqlite3.Connection, source_id: str, error: str) -
             " consecutive_failures = consecutive_failures + 1,"
             " last_error = excluded.last_error",
             (source_id, error),
+        )
+
+
+def results_for[R: Assessment | Summary](
+    connection: sqlite3.Connection,
+    result_type: type[R],
+    article_ids: Collection[str],
+    model: str,
+    prompt_version: str,
+) -> dict[str, R]:
+    """The stored results of `article_ids` by `model` with `prompt_version`, by article id."""
+    columns = ", ".join(field.name for field in fields(result_type))
+    rows: list[tuple[Any, ...]] = connection.execute(
+        f"SELECT article_id, {columns} FROM {_RESULT_TABLES[result_type]}"
+        " WHERE model = ? AND prompt_version = ?"
+        " AND article_id IN (SELECT value FROM json_each(?))",
+        (model, prompt_version, json.dumps(list(article_ids))),
+    ).fetchall()
+    return {article_id: result_type(*values) for article_id, *values in rows}
+
+
+def store_results[R: Assessment | Summary](
+    connection: sqlite3.Connection,
+    result_type: type[R],
+    results: Mapping[str, R],
+    model: str,
+    prompt_version: str,
+    now: datetime,
+) -> None:
+    """Store `results`, by article id, replacing any by the same model and prompt version."""
+    columns = ["article_id", "model", "prompt_version"]
+    columns += [field.name for field in fields(result_type)] + ["created_at"]
+    rows: list[tuple[Any, ...]] = [
+        (article_id, model, prompt_version, *astuple(result), now.isoformat())
+        for article_id, result in results.items()
+    ]
+    with connection:
+        connection.executemany(
+            f"INSERT OR REPLACE INTO {_RESULT_TABLES[result_type]}"
+            f" ({', '.join(columns)}) VALUES ({', '.join('?' for _ in columns)})",
+            rows,
         )

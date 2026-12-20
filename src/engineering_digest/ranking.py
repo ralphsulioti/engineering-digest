@@ -1,11 +1,11 @@
-"""Keyword ranking: whether an article is a candidate for the digest, its topic and its score."""
+"""Ranking: whether an article is a candidate for the digest, its topic and its score."""
 
 import re
 from dataclasses import dataclass
 from functools import cache
 
 from engineering_digest.settings import Preferences, ScoreWeights, Source
-from engineering_digest.storage import Article
+from engineering_digest.storage import Article, Assessment
 
 # This many matched keywords, or more, give an article full relevance.
 FULL_RELEVANCE_MATCHES = 3
@@ -28,19 +28,37 @@ class RankedArticle:
     score: float
 
 
-def rank(
-    article: Article, source: Source, preferences: Preferences
-) -> RankedArticle | None:
-    """`article` with its topic and score; None if it's excluded, a pre-release or off-topic."""
+def is_candidate(article: Article, preferences: Preferences) -> bool:
+    """Whether `article` may be in the digest: its title has no exclude keyword and it isn't a pre-release."""
     title = article.title
     if any(_keyword(keyword).search(title) for keyword in preferences.exclude_keywords):
-        return None
-    if preferences.skip_prerelease_versions and _is_prerelease(title):
-        return None
+        return False
+    return not (preferences.skip_prerelease_versions and _is_prerelease(title))
+
+
+def rank(
+    article: Article,
+    source: Source,
+    preferences: Preferences,
+    assessment: Assessment | None = None,
+) -> RankedArticle | None:
+    """Candidate `article` with its topic and score, from `assessment` if there is one and from keywords if not.
+
+    None if it has no assessment and no topic keyword.
+    """
+    weights = preferences.scoring.weights
+    if assessment:
+        relevance = assessed_relevance(assessment.relevance)
+        return RankedArticle(
+            article,
+            source,
+            assessment.topic,
+            score(relevance, source.credibility, weights),
+        )
 
     matches: dict[str, int] = {
         topic_id: sum(
-            1 for keyword in topic.keywords if _keyword(keyword).search(title)
+            1 for keyword in topic.keywords if _keyword(keyword).search(article.title)
         )
         for topic_id, topic in preferences.topics.items()
     }
@@ -56,13 +74,22 @@ def rank(
         article,
         source,
         topic,
-        score(matched_keywords, source.credibility, preferences.scoring.weights),
+        score(keyword_relevance(matched_keywords), source.credibility, weights),
     )
 
 
-def score(matched_keywords: int, credibility: int, weights: ScoreWeights) -> float:
-    """From 0 to 1: relevance (matched keywords) and credibility (1-5), each scaled to 0-1 and weighted."""
-    relevance = min(matched_keywords, FULL_RELEVANCE_MATCHES) / FULL_RELEVANCE_MATCHES
+def keyword_relevance(matched_keywords: int) -> float:
+    """Relevance from 0 to 1 for a title matching `matched_keywords` topic keywords."""
+    return min(matched_keywords, FULL_RELEVANCE_MATCHES) / FULL_RELEVANCE_MATCHES
+
+
+def assessed_relevance(rating: int) -> float:
+    """Relevance from 0 to 1 for the LLM's rating from 1 to 5."""
+    return (rating - 1) / 4
+
+
+def score(relevance: float, credibility: int, weights: ScoreWeights) -> float:
+    """From 0 to 1: relevance (0-1) and credibility (1-5, scaled to 0-1), weighted."""
     weighted = (
         weights.relevance * relevance + weights.credibility * (credibility - 1) / 4
     )

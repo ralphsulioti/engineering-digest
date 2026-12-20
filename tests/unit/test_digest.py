@@ -1,53 +1,21 @@
 import sqlite3
-from datetime import UTC, datetime, timedelta
+from datetime import timedelta
 from pathlib import Path
-from urllib.parse import quote
 
 import pytest
-from pydantic import HttpUrl
+from factories import NOW, article, source
 
 from engineering_digest.digest import (
     Digest,
-    build_digest,
-    plain_text,
+    DigestItem,
+    TopicSection,
     render_html,
     write_digest,
 )
+from engineering_digest.llm import offline
+from engineering_digest.pipeline import build_digest
 from engineering_digest.settings import Preferences, Scoring, Settings, Source
-from engineering_digest.storage import Article, store_articles
-
-NOW = datetime(2026, 11, 27, 12, 0, tzinfo=UTC)
-
-
-def source(
-    source_id: str = "blog",
-    credibility: int = 5,
-    rollup: bool = False,
-    enabled: bool = True,
-) -> Source:
-    return Source(
-        id=source_id,
-        name=source_id.title(),
-        url=HttpUrl(f"https://{source_id}.example.com/feed.xml"),
-        kind="primary",
-        credibility=credibility,
-        rollup=rollup,
-        topics=("tools",) if rollup else (),
-        enabled=enabled,
-    )
-
-
-def article(
-    title: str, source_id: str = "blog", days_ago: float = 1, snippet: str = ""
-) -> Article:
-    return Article(
-        source_id=source_id,
-        title=title,
-        url=f"https://example.com/{source_id}/{quote(title)}",
-        published_at=NOW - timedelta(days=days_ago),
-        fetched_at=NOW,
-        snippet=snippet,
-    )
+from engineering_digest.storage import Article, Summary, store_articles
 
 
 def digest_of(
@@ -57,7 +25,10 @@ def digest_of(
     sources: list[Source],
 ) -> Digest:
     store_articles(connection, articles)
-    return build_digest(connection, Settings(tuple(sources), preferences, None), NOW)
+    llm = offline(preferences.llm, "keywords only")
+    return build_digest(
+        connection, Settings(tuple(sources), preferences, None), llm, NOW
+    )
 
 
 def headlines(digest: Digest) -> list[tuple[str, list[str]]]:
@@ -79,7 +50,7 @@ def test_articles_outside_the_window_or_from_disabled_sources_are_left_out(
         connection,
         preferences,
         [
-            article("Old agents", days_ago=8),
+            article("Old agents", age=timedelta(days=8)),
             article("New agents"),
             article("Muted agents", source_id="muted"),
         ],
@@ -94,12 +65,15 @@ def test_three_releases_from_a_rollup_source_become_one_item(
     connection: sqlite3.Connection, preferences: Preferences
 ) -> None:
     releases = [
-        article(f"v{number}", source_id="releases", days_ago=4 - number)
+        article(f"v{number}", source_id="releases", age=timedelta(days=4 - number))
         for number in (1, 2, 3)
     ]
 
     digest = digest_of(
-        connection, preferences, releases, [source("releases", rollup=True)]
+        connection,
+        preferences,
+        releases,
+        [source("releases", rollup=True, topics=("tools",))],
     )
 
     [section] = digest.sections
@@ -118,7 +92,7 @@ def test_a_single_release_has_no_rollup_label(
         connection,
         preferences,
         [article("v1", source_id="releases")],
-        [source("releases", rollup=True)],
+        [source("releases", rollup=True, topics=("tools",))],
     )
 
     assert digest.sections[0].items[0].rollup_label is None
@@ -151,9 +125,9 @@ def test_items_are_ordered_by_score_and_topics_by_their_best_item(
     connection: sqlite3.Connection, preferences: Preferences
 ) -> None:
     articles = [
-        article("Claude", days_ago=3),  # models, 0.567
-        article("Agents", source_id="noisy", days_ago=2),  # tools, 0.217
-        article("Git agents", days_ago=1),  # tools, 0.783
+        article("Claude", age=timedelta(days=3)),  # models, 0.567
+        article("Agents", source_id="noisy", age=timedelta(days=2)),  # tools, 0.217
+        article("Git agents", age=timedelta(days=1)),  # tools, 0.783
     ]
 
     digest = digest_of(
@@ -167,15 +141,6 @@ def test_items_are_ordered_by_score_and_topics_by_their_best_item(
         ("Tools", ["Git agents", "Agents"]),
         ("Models", ["Claude"]),
     ]
-
-
-def test_snippets_become_plain_text_cut_at_a_word() -> None:
-    assert (
-        plain_text("<p>Fast &amp; <b>small</b></p><p>Next</p>") == "Fast & small Next"
-    )
-    assert plain_text("one two three", length=8) == "one two…"
-    assert plain_text("one two three", length=7) == "one two…"
-    assert plain_text("one two", length=7) == "one two"
 
 
 def test_html_in_titles_and_snippets_is_escaped(
@@ -223,5 +188,58 @@ def test_the_digest_is_written_under_data_digests_by_its_end_date(
 
     path = write_digest(digest, tmp_path)
 
-    assert path == tmp_path / "data" / "digests" / "2026-11-27.html"
+    assert path == tmp_path / "data" / "digests" / "2026-12-20.html"
     assert path.read_text(encoding="utf-8") == render_html(digest)
+
+
+def test_a_summarys_fields_render_and_html_from_the_model_is_escaped(
+    preferences: Preferences,
+) -> None:
+    summary = Summary(
+        headline="<script>alert(1)</script> Agents ship",
+        what_happened="<b>Agents</b> shipped.",
+        why_it_matters="It's <i>faster</i>.",
+        action="investigate",
+        caveats="A vendor's own numbers.",
+    )
+    item = DigestItem(
+        "tools", source(), (article("Agents", snippet="Feed text"),), 1.0, summary
+    )
+    digest = Digest(
+        start=NOW - timedelta(days=7),
+        end=NOW,
+        sections=(TopicSection("Tools", (item,)),),
+        source_count=1,
+        collected=1,
+        considered=1,
+        llm=offline(preferences.llm, "keywords only").report(),
+    )
+
+    html = render_html(digest)
+
+    assert "<script>" not in html and "<b>" not in html and "<i>" not in html
+    assert (
+        f'<a href="{item.url}">&lt;script&gt;alert(1)&lt;/script&gt; Agents ship</a>'
+        in html
+    )
+    assert "<p>&lt;b&gt;Agents&lt;/b&gt; shipped.</p>" in html
+    assert (
+        "<p><strong>Why it matters:</strong>"
+        " It&#39;s &lt;i&gt;faster&lt;/i&gt;.</p>" in html
+    )
+    assert '<span class="action investigate">Investigate</span>' in html
+    assert '<p class="caveat">Caveat: A vendor&#39;s own numbers.</p>' in html
+    assert "Feed text" not in html
+
+
+def test_without_a_summary_an_item_shows_its_title_and_snippet(
+    connection: sqlite3.Connection, preferences: Preferences
+) -> None:
+    digest = digest_of(
+        connection, preferences, [article("Agents", snippet="Feed text")], [source()]
+    )
+
+    html = render_html(digest)
+
+    assert ">Agents</a>" in html and "<p>Feed text</p>" in html
+    assert 'class="action' not in html and "Why it matters" not in html

@@ -2,7 +2,12 @@ from datetime import UTC, datetime
 
 import feedparser
 
-from engineering_digest.normalize import article_id, clean_url, published_at
+from engineering_digest.normalize import (
+    article_id,
+    clean_url,
+    plain_text,
+    published_at,
+)
 
 
 def atom_entry(dates: str) -> feedparser.FeedParserDict:
@@ -37,3 +42,18 @@ def test_entries_with_only_an_updated_time_use_it() -> None:
     entry = atom_entry("<updated>2026-10-29T12:00:00Z</updated>")
 
     assert published_at(entry) == datetime(2026, 10, 29, 12, 0, tzinfo=UTC)
+
+
+def test_html_becomes_plain_text_cut_at_a_word() -> None:
+    assert (
+        plain_text("<p>Fast &amp; <b>small</b></p><p>Next</p>", length=100)
+        == "Fast & small Next"
+    )
+    assert plain_text("one two three", length=8) == "one two…"
+    assert plain_text("one two three", length=7) == "one two…"
+    assert plain_text("one two", length=7) == "one two"
+
+
+def test_a_word_longer_than_the_length_is_cut_inside_it() -> None:
+    assert plain_text("abcdefghij", length=4) == "abcd…"
+    assert len(plain_text("x" * 50 + " y", length=20)) == 21

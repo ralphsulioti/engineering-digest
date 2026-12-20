@@ -46,6 +46,12 @@ sources:
     kind: primary
     credibility: 4
 
+  - id: claude-blog
+    name: Claude blog
+    url: https://claude.com/resources/articles/rss.xml
+    kind: primary
+    credibility: 4
+
   - id: simon-willison
     name: Simon Willison's Weblog
     url: https://simonwillison.net/atom/everything/
