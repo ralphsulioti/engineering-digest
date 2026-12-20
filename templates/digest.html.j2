@@ -4,6 +4,7 @@
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1">
 {% set period = digest.start | day ~ " – " ~ digest.end | day(with_year=True) %}
+{% set action_labels = {"try": "Try it", "investigate": "Investigate", "monitor": "Keep an eye on"} %}
 <title>Engineering Digest · {{ period }}</title>
 <style>
   :root {
@@ -13,6 +14,8 @@
     --muted: #5c6577;
     --rule: #e3e6eb;
     --link: #1f5fbf;
+    --try: #1d7a46;
+    --investigate: #b25a00;
   }
   @media (prefers-color-scheme: dark) {
     :root {
@@ -22,6 +25,8 @@
       --muted: #9aa3b2;
       --rule: #2c323c;
       --link: #7fb0ff;
+      --try: #5fd08f;
+      --investigate: #f0a050;
     }
   }
   body {
@@ -53,7 +58,13 @@
   article h3 a { color: var(--text); text-decoration: none; }
   article h3 a:hover { color: var(--link); text-decoration: underline; }
   .meta { font-size: 13px; color: var(--muted); margin-bottom: 10px; }
-  article p { margin: 0; }
+  .action { font-weight: 600; }
+  .action.try { color: var(--try); }
+  .action.investigate { color: var(--investigate); }
+  .action.monitor { color: var(--muted); }
+  article p { margin: 0 0 8px; }
+  article p:last-child { margin-bottom: 0; }
+  .caveat { font-size: 14px; color: var(--muted); font-style: italic; }
   .quiet { margin-top: 32px; color: var(--muted); }
   a { color: var(--link); }
   footer {
@@ -80,8 +91,15 @@
   {% for item in section.items %}
   <article>
     <h3><a href="{{ item.url }}">{{ item.headline }}</a></h3>
-    <div class="meta">{{ item.source_name }}{% if item.rollup_label %} ({{ item.rollup_label }}){% endif %} · {{ item.published_at | day }}</div>
-    {% if item.snippet %}
+    {% set summary = item.summary %}
+    <div class="meta">{{ item.source.name }}{% if item.rollup_label %} ({{ item.rollup_label }}){% endif %} · {{ item.published_at | day }}{% if summary %} · <span class="action {{ summary.action }}">{{ action_labels[summary.action] }}</span>{% endif %}</div>
+    {% if summary %}
+    <p>{{ summary.what_happened }}</p>
+    <p><strong>Why it matters:</strong> {{ summary.why_it_matters }}</p>
+    {% if summary.caveats %}
+    <p class="caveat">Caveat: {{ summary.caveats }}</p>
+    {% endif %}
+    {% elif item.snippet %}
     <p>{{ item.snippet }}</p>
     {% endif %}
   </article>
@@ -92,6 +110,13 @@
 {% endfor %}
   <footer>
     <p>Covers {{ period }}. {{ digest.collected }} articles collected from {{ digest.source_count }} sources, {{ digest.considered }} considered, {{ digest.selected }} selected.</p>
+    {% set llm = digest.llm %}
+    {% set assessed = llm.sorting.answered + llm.sorting.cached > 0 %}
+    {% set summarized = llm.summaries.answered + llm.summaries.cached > 0 %}
+    <p>{{ "Ranked with " ~ llm.config.sorting.model if assessed else "Ranked by keywords" }}{{ ", summarized with " ~ llm.config.summaries.model if summarized else "" }}. LLM cost this run: {{ llm.cost | dollars }}.</p>
+    {% if llm.stop_note %}
+    <p>{{ llm.stop_note }}</p>
+    {% endif %}
     <p>Generated {{ digest.end | day(with_year=True) }} by engineering-digest.</p>
   </footer>
 

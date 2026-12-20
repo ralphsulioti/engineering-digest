@@ -13,12 +13,33 @@ from engineering_digest.settings import (
     PREFERENCES_FILE,
     PROJECT_ROOT,
     SOURCES_FILE,
+    LLMConfig,
+    LLMStage,
     Preferences,
     ScoreWeights,
     Scoring,
     Topic,
 )
 from engineering_digest.storage import open_database
+
+# Round made-up prices, so costs in tests are easy to work out by hand.
+LLM_CONFIG = LLMConfig(
+    max_cost_per_run=2.0,
+    sorting=LLMStage(
+        model="sorting-model",
+        effort="low",
+        max_tokens=1000,
+        input_price=1.0,
+        output_price=10.0,
+    ),
+    summaries=LLMStage(
+        model="summaries-model",
+        effort="medium",
+        max_tokens=2000,
+        input_price=10.0,
+        output_price=100.0,
+    ),
+)
 
 
 @pytest.fixture(autouse=True)
@@ -69,4 +90,5 @@ def preferences() -> Preferences:
         scoring=Scoring(
             min_score=0.55, weights=ScoreWeights(relevance=0.65, credibility=0.35)
         ),
+        llm=LLM_CONFIG,
     )

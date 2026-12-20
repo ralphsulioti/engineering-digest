@@ -55,6 +55,22 @@ class Scoring(_ConfigModel):
     weights: ScoreWeights
 
 
+class LLMStage(_ConfigModel):
+    """One stage's model, its request settings, and its price in US dollars per million tokens."""
+
+    model: str
+    effort: Literal["low", "medium", "high", "xhigh", "max"]
+    max_tokens: int = Field(ge=1)
+    input_price: float = Field(ge=0)
+    output_price: float = Field(ge=0)
+
+
+class LLMConfig(_ConfigModel):
+    max_cost_per_run: float = Field(ge=0)
+    sorting: LLMStage
+    summaries: LLMStage
+
+
 class Preferences(_ConfigModel):
     """The contents of config/preferences.yaml."""
 
@@ -64,6 +80,7 @@ class Preferences(_ConfigModel):
     exclude_keywords: tuple[str, ...]
     skip_prerelease_versions: bool
     scoring: Scoring
+    llm: LLMConfig
 
 
 class _SourcesFile(_ConfigModel):

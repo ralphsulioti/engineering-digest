@@ -11,7 +11,8 @@ topics:
     label: AI coding tools and agents
     keywords: [Claude Code, Codex, Copilot, Cursor, OpenCode, coding agent*, AI coding,
       agentic, agent*, subagent*, MCP, Model Context Protocol, Agent Skills, vibe*,
-      code review, code generation]
+      code review, code generation, Antigravity, Gemini CLI, Windsurf, Devin, AGENTS.md,
+      Agent Client Protocol]
   ai-models:
     label: AI models and LLM engineering
     keywords: [LLM*, GPT*, Claude, Gemini, Kimi, Llama, Qwen, DeepSeek, Mistral, open-weight,
@@ -47,7 +48,24 @@ skip_prerelease_versions: true
 
 # Every article scoring at least min_score goes in. score() in ranking.py says how the weights combine.
 scoring:
-  min_score: 0.55
+  min_score: 0.70
   weights:
     relevance: 0.65
     credibility: 0.35
+
+# Each stage's model and Anthropic's price for it (US dollars per million tokens, checked 2026-12-20).
+# A request whose worst-case cost would take the run past max_cost_per_run isn't sent.
+llm:
+  max_cost_per_run: 2.00
+  sorting:
+    model: claude-haiku-5-5
+    effort: low
+    max_tokens: 8000
+    input_price: 0.10
+    output_price: 0.50
+  summaries:
+    model: claude-opus-5-5
+    effort: medium
+    max_tokens: 8000
+    input_price: 4.00
+    output_price: 20.00
