@@ -1,7 +1,7 @@
 import sqlite3
 from datetime import timedelta
 
-from factories import NOW, article, source
+from factories import NOW, WEEK_BEFORE_NOW, article, source
 from fake_api import FakeAPI, articles_in, message, prompt_of, rate_every_article
 
 from engineering_digest.assess import sorting_prompt, sorting_task
@@ -16,7 +16,7 @@ def selected(
 ) -> tuple[Selection, LLM]:
     llm = api.llm(preferences.llm)
     settings = Settings((source(),), preferences, None)
-    return select_items(connection, settings, llm, NOW), llm
+    return select_items(connection, settings, llm, WEEK_BEFORE_NOW, NOW), llm
 
 
 def topics_and_scores(selection: Selection) -> dict[str, tuple[str, float]]:

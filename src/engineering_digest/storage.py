@@ -1,10 +1,11 @@
 """The SQLite database in data/digest.db: articles, source health, the LLM's results and digests."""
 
 import json
+import secrets
 import sqlite3
-from collections.abc import Collection, Iterable, Mapping
+from collections.abc import Collection, Iterable, Mapping, Sequence
 from dataclasses import astuple, dataclass, fields
-from datetime import UTC, datetime
+from datetime import UTC, datetime, timedelta
 from pathlib import Path
 from typing import Any, Literal
 
@@ -79,7 +80,36 @@ CREATE TABLE IF NOT EXISTS summaries (
     created_at TEXT NOT NULL,
     PRIMARY KEY (article_id, model, prompt_version)
 ) STRICT;
+
+-- One row per command that holds the run lock; a stage it didn't reach leaves its columns NULL.
+CREATE TABLE IF NOT EXISTS runs (
+    id INTEGER PRIMARY KEY,
+    command TEXT NOT NULL,
+    started_at TEXT NOT NULL,
+    finished_at TEXT,
+    new_articles INTEGER,
+    failed_sources INTEGER,
+    considered INTEGER,
+    selected INTEGER,
+    digest_id INTEGER REFERENCES digests (id),
+    llm_requests INTEGER,
+    input_tokens INTEGER,
+    output_tokens INTEGER,
+    estimated_cost REAL,
+    error TEXT
+) STRICT;
+
+-- At most one row: the lock held by the command that's running, so two can't overlap.
+CREATE TABLE IF NOT EXISTS run_lock (
+    id INTEGER PRIMARY KEY CHECK (id = 1),
+    token TEXT NOT NULL,
+    locked_at TEXT NOT NULL
+) STRICT;
 """
+
+# A lock older than this was left by a run that crashed or was killed, so the next run takes it.
+# It's well over the longest run (a few minutes) and under the day between scheduled runs.
+RUN_LOCK_STALE_AFTER = timedelta(hours=6)
 
 type Action = Literal["try", "investigate", "monitor"]
 
@@ -139,6 +169,31 @@ class FeedValidators:
 
     etag: str | None = None
     last_modified: str | None = None
+
+
+@dataclass(frozen=True)
+class SourceFailure:
+    """A source whose latest fetches failed: how many in a row, its last success and the last error."""
+
+    source_id: str
+    consecutive_failures: int
+    last_success_at: datetime | None
+    last_error: str
+
+
+@dataclass
+class RunStats:
+    """What a run did, for its row in `runs`; None for a stage it didn't reach."""
+
+    new_articles: int | None = None
+    failed_sources: int | None = None
+    considered: int | None = None
+    selected: int | None = None
+    digest_id: int | None = None
+    llm_requests: int | None = None
+    input_tokens: int | None = None
+    output_tokens: int | None = None
+    estimated_cost: float | None = None
 
 
 def open_database(root: Path = PROJECT_ROOT) -> sqlite3.Connection:
@@ -278,4 +333,119 @@ def store_results[R: Assessment | Summary](
             f"INSERT OR REPLACE INTO {_RESULT_TABLES[result_type]}"
             f" ({', '.join(columns)}) VALUES ({', '.join('?' for _ in columns)})",
             rows,
+        )
+
+
+def failing_sources(connection: sqlite3.Connection) -> list[SourceFailure]:
+    """The sources whose latest fetch failed, by id."""
+    rows: list[tuple[str, int, str | None, str]] = connection.execute(
+        "SELECT source_id, consecutive_failures, last_success_at, last_error"
+        " FROM source_health WHERE consecutive_failures > 0 ORDER BY source_id"
+    ).fetchall()
+    return [
+        SourceFailure(
+            source_id,
+            failures,
+            datetime.fromisoformat(last_success) if last_success else None,
+            last_error,
+        )
+        for source_id, failures, last_success, last_error in rows
+    ]
+
+
+def record_digest(
+    connection: sqlite3.Connection,
+    window_start: datetime,
+    window_end: datetime,
+    html_path: Path,
+    item_article_ids: Sequence[Sequence[str]],
+    sent_at: datetime,
+) -> int:
+    """Store a delivered digest and its items in order; returns its id.
+
+    Each item is its article ids; a rollup's articles share the item's position.
+    """
+    with connection:
+        row: tuple[int] = connection.execute(
+            "INSERT INTO digests (window_start, window_end, created_at, html_path, sent_at)"
+            " VALUES (?, ?, ?, ?, ?) RETURNING id",
+            (
+                window_start.astimezone(UTC).isoformat(),
+                window_end.astimezone(UTC).isoformat(),
+                sent_at.isoformat(),
+                html_path.as_posix(),
+                sent_at.isoformat(),
+            ),
+        ).fetchone()
+        digest_id = row[0]
+        connection.executemany(
+            "INSERT INTO digest_items (digest_id, article_id, position) VALUES (?, ?, ?)",
+            (
+                (digest_id, article_id, position)
+                for position, article_ids in enumerate(item_article_ids, start=1)
+                for article_id in article_ids
+            ),
+        )
+    return digest_id
+
+
+def last_digest_end(connection: sqlite3.Connection) -> datetime | None:
+    """Where the latest delivered digest's window ended; None if no digest was delivered yet."""
+    row: tuple[str | None] = connection.execute(
+        "SELECT max(window_end) FROM digests WHERE sent_at IS NOT NULL"
+    ).fetchone()
+    return datetime.fromisoformat(row[0]) if row[0] else None
+
+
+def take_run_lock(connection: sqlite3.Connection, now: datetime) -> str | None:
+    """Take the run lock, unless another run took it less than RUN_LOCK_STALE_AFTER ago.
+
+    Returns the token that releases it, or None if another run holds it.
+    """
+    token = secrets.token_hex(8)
+    with connection:
+        # One statement, so two runs can't both find the lock free.
+        cursor = connection.execute(
+            "INSERT INTO run_lock (id, token, locked_at) VALUES (1, ?, ?)"
+            " ON CONFLICT (id) DO UPDATE SET token = excluded.token,"
+            " locked_at = excluded.locked_at WHERE run_lock.locked_at < ?",
+            (
+                token,
+                now.astimezone(UTC).isoformat(),
+                (now - RUN_LOCK_STALE_AFTER).astimezone(UTC).isoformat(),
+            ),
+        )
+    return token if cursor.rowcount == 1 else None
+
+
+def release_run_lock(connection: sqlite3.Connection, token: str) -> None:
+    """Release the run lock if `token` still holds it."""
+    with connection:
+        connection.execute("DELETE FROM run_lock WHERE token = ?", (token,))
+
+
+def start_run(connection: sqlite3.Connection, command: str, now: datetime) -> int:
+    """Add a row to `runs` for `command` starting at `now`; returns its id."""
+    with connection:
+        row: tuple[int] = connection.execute(
+            "INSERT INTO runs (command, started_at) VALUES (?, ?) RETURNING id",
+            (command, now.isoformat()),
+        ).fetchone()
+    return row[0]
+
+
+def finish_run(
+    connection: sqlite3.Connection,
+    run_id: int,
+    stats: RunStats,
+    now: datetime,
+    error: str | None,
+) -> None:
+    """Complete run `run_id`'s row with what it did, when it finished and its error, if any."""
+    columns = [field.name for field in fields(stats)] + ["finished_at", "error"]
+    with connection:
+        connection.execute(
+            f"UPDATE runs SET {', '.join(f'{column} = ?' for column in columns)}"
+            " WHERE id = ?",
+            (*astuple(stats), now.isoformat(), error, run_id),
         )

@@ -4,7 +4,7 @@ from datetime import timedelta
 
 import httpx2
 import pytest
-from factories import NOW, article, source
+from factories import NOW, WEEK_BEFORE_NOW, article, source
 from fake_api import FakeAPI, message, prompt_of, rate_every_article, summary
 
 from engineering_digest.digest import Digest, DigestItem
@@ -25,7 +25,9 @@ def digest_of(
     sources: tuple[Source, ...] = (source(),),
 ) -> Digest:
     llm = api.llm(preferences.llm)
-    return build_digest(connection, Settings(sources, preferences, None), llm, NOW)
+    return build_digest(
+        connection, Settings(sources, preferences, None), llm, WEEK_BEFORE_NOW, NOW
+    )
 
 
 def test_a_valid_summary_is_stored_and_attached_to_its_item(

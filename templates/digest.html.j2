@@ -75,6 +75,7 @@
     color: var(--muted);
   }
   footer p { margin: 0 0 6px; }
+  footer .warning { color: var(--investigate); }
 </style>
 </head>
 <body>
@@ -117,6 +118,9 @@
     {% if llm.stop_note %}
     <p>{{ llm.stop_note }}</p>
     {% endif %}
+    {% for source, failure in digest.failing_sources %}
+    <p class="warning">{{ source.name }}: {{ "the last fetch" if failure.consecutive_failures == 1 else "the last %d fetches" % failure.consecutive_failures }} failed ({{ failure.last_error }}); last success {{ failure.last_success_at | day(with_year=True) if failure.last_success_at else "never" }}.</p>
+    {% endfor %}
     <p>Generated {{ digest.end | day(with_year=True) }} by engineering-digest.</p>
   </footer>
 

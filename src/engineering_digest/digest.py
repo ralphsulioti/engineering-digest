@@ -12,7 +12,7 @@ from engineering_digest.llm import LLMReport, dollars
 from engineering_digest.normalize import plain_text
 from engineering_digest.ranking import RankedArticle
 from engineering_digest.settings import PROJECT_ROOT, Source, Topic
-from engineering_digest.storage import Article, Summary
+from engineering_digest.storage import Article, SourceFailure, Summary
 
 TEMPLATES_DIR = Path("templates")
 DIGESTS_DIR = Path("data/digests")
@@ -67,7 +67,7 @@ class TopicSection:
 
 @dataclass(frozen=True)
 class Digest:
-    """The sections for the window from `start` to `end`, the counts the footer shows, and the LLM's usage."""
+    """The sections for the window from `start` to `end`, and the counts, LLM usage and failing sources the footer shows."""
 
     start: datetime
     end: datetime
@@ -76,6 +76,7 @@ class Digest:
     collected: int
     considered: int
     llm: LLMReport
+    failing_sources: tuple[tuple[Source, SourceFailure], ...]
 
     @property
     def items(self) -> tuple[DigestItem, ...]:
