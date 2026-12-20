@@ -31,9 +31,12 @@ For each article, answer with:
 - number: the article's n.
 - topic: the id of the one topic it fits best:
 {topics}
-- relevance, 1 to 5: how well it clears the bar. 5: essential reading this week. 4: clearly \
-worth reading. 3: useful to some readers. 2: marginal. 1: not relevant, such as marketing, \
-customer stories, hiring posts, or news with no engineering angle.
+- relevance, 1 to 5: how well it clears the bar for this reader. 5: essential reading this \
+week; most weeks have only a few across all sources. 4: clearly worth reading. 3: useful to \
+some readers. 2: marginal. 1: not relevant, such as marketing, customer stories, hiring posts, \
+or news with no engineering angle. Rate a vulnerability, breach or attack by how likely it is \
+to touch a typical engineer's own tools, dependencies or accounts, not by how severe it is for \
+its victims: one vendor's product, one company's breach, or a threat group's campaign is 2 or 3.
 - impact, 1 to 5: how many engineers it affects, and how much. 5: most engineers, right away, \
 such as a widely exploited vulnerability. 1: a few people, or no practical effect.
 - reason: one short sentence, under 200 characters, saying why.

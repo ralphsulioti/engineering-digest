@@ -8,7 +8,7 @@ from pydantic import SecretStr
 
 from engineering_digest import llm
 from engineering_digest.cli import main
-from engineering_digest.settings import LLMConfig
+from engineering_digest.settings import LLMConfig, load_settings
 from engineering_digest.storage import Article, open_database, store_articles
 
 
@@ -115,6 +115,7 @@ def test_dry_run_sends_sorting_requests_only_and_writes_no_file(
     with_key(root)
     api = use(FakeAPI(rate_every_article("ai-coding-tools")), monkeypatch)
     store(root, "Quarterly notes", "A second post")
+    min_score = load_settings(root).preferences.scoring.min_score
 
     main(["digest", "--dry-run"], root)
 
@@ -126,7 +127,7 @@ def test_dry_run_sends_sorting_requests_only_and_writes_no_file(
             " 0 from the cache; 1,000 input and 100 output tokens; $0.0001"
         ),
         (
-            "Dry run: 2 items clear min_score 0.55 from 2 considered. No summaries"
+            f"Dry run: 2 items clear min_score {min_score} from 2 considered. No summaries"
             " were requested and no file was written."
         ),
     ]

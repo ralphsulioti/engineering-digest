@@ -1,3 +1,4 @@
+import re
 import shutil
 from pathlib import Path
 
@@ -66,7 +67,7 @@ def test_unknown_source_topic_names_the_source(root: Path) -> None:
 def test_a_min_score_above_1_names_the_file(root: Path) -> None:
     preferences = root / "config/preferences.yaml"
     text = preferences.read_text(encoding="utf-8")
-    write(preferences, text.replace("min_score: 0.55", "min_score: 1.5"))
+    write(preferences, re.sub(r"min_score: [\d.]+", "min_score: 1.5", text))
 
     with pytest.raises(
         ConfigError,
