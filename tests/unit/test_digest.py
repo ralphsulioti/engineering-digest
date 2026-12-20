@@ -3,7 +3,7 @@ from datetime import timedelta
 from pathlib import Path
 
 import pytest
-from factories import NOW, article, source
+from factories import NOW, WEEK_BEFORE_NOW, article, source
 
 from engineering_digest.digest import (
     Digest,
@@ -15,7 +15,14 @@ from engineering_digest.digest import (
 from engineering_digest.llm import offline
 from engineering_digest.pipeline import build_digest
 from engineering_digest.settings import Preferences, Scoring, Settings, Source
-from engineering_digest.storage import Article, Summary, store_articles
+from engineering_digest.storage import (
+    Article,
+    FeedValidators,
+    Summary,
+    record_failure,
+    record_success,
+    store_articles,
+)
 
 
 def digest_of(
@@ -27,7 +34,11 @@ def digest_of(
     store_articles(connection, articles)
     llm = offline(preferences.llm, "keywords only")
     return build_digest(
-        connection, Settings(tuple(sources), preferences, None), llm, NOW
+        connection,
+        Settings(tuple(sources), preferences, None),
+        llm,
+        WEEK_BEFORE_NOW,
+        NOW,
     )
 
 
@@ -213,6 +224,7 @@ def test_a_summarys_fields_render_and_html_from_the_model_is_escaped(
         collected=1,
         considered=1,
         llm=offline(preferences.llm, "keywords only").report(),
+        failing_sources=(),
     )
 
     html = render_html(digest)
@@ -243,3 +255,34 @@ def test_without_a_summary_an_item_shows_its_title_and_snippet(
 
     assert ">Agents</a>" in html and "<p>Feed text</p>" in html
     assert 'class="action' not in html and "Why it matters" not in html
+
+
+def test_a_source_failing_5_runs_in_a_row_shows_as_a_warning_in_the_footer(
+    connection: sqlite3.Connection, preferences: Preferences
+) -> None:
+    last_success = NOW - timedelta(days=5)
+    record_success(connection, "blog", FeedValidators(), last_success)
+    for _ in range(5):
+        record_failure(connection, "blog", "HTTP 503")
+    record_failure(connection, "new", "Not a feed")
+    record_failure(connection, "muted", "HTTP 404")
+    record_success(connection, "steady", FeedValidators(), NOW)
+
+    digest = digest_of(
+        connection,
+        preferences,
+        [],
+        [source(), source("new"), source("steady"), source("muted", enabled=False)],
+    )
+    html = render_html(digest)
+
+    local = last_success.astimezone()
+    assert (
+        '<p class="warning">Blog: the last 5 fetches failed (HTTP 503); last success'
+        f" {local:%b} {local.day}, {local.year}.</p>" in html
+    )
+    assert (
+        '<p class="warning">New: the last fetch failed (Not a feed); last success never.</p>'
+        in html
+    )
+    assert "Steady" not in html and "Muted" not in html

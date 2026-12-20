@@ -2,7 +2,7 @@
 
 import sqlite3
 from dataclasses import dataclass
-from datetime import datetime, timedelta
+from datetime import datetime
 
 from engineering_digest.assess import assess
 from engineering_digest.digest import (
@@ -15,7 +15,7 @@ from engineering_digest.digest import (
 from engineering_digest.llm import LLM
 from engineering_digest.ranking import RankedArticle, is_candidate, rank
 from engineering_digest.settings import Settings
-from engineering_digest.storage import articles_published_between
+from engineering_digest.storage import articles_published_between, failing_sources
 from engineering_digest.summarize import summarize
 
 
@@ -32,19 +32,22 @@ class Selection:
 
 
 def select_items(
-    connection: sqlite3.Connection, settings: Settings, llm: LLM, now: datetime
+    connection: sqlite3.Connection,
+    settings: Settings,
+    llm: LLM,
+    start: datetime,
+    end: datetime,
 ) -> Selection:
-    """The enabled sources' items from the last `digest_interval_days` up to `now` that clear min_score."""
+    """The enabled sources' items published from `start` up to `end` that clear min_score."""
     preferences = settings.preferences
-    start: datetime = now - timedelta(days=preferences.digest_interval_days)
     sources = {source.id: source for source in settings.sources if source.enabled}
     articles = [
         article
-        for article in articles_published_between(connection, start, now)
+        for article in articles_published_between(connection, start, end)
         if article.source_id in sources
     ]
     candidates = [article for article in articles if is_candidate(article, preferences)]
-    assessments = assess(connection, candidates, sources, preferences, llm, now)
+    assessments = assess(connection, candidates, sources, preferences, llm, end)
     ranked: list[RankedArticle] = [
         ranked_article
         for article in candidates
@@ -64,7 +67,7 @@ def select_items(
     ]
     return Selection(
         start=start,
-        end=now,
+        end=end,
         items=tuple(best_first(items)),
         source_count=len(sources),
         collected=len(articles),
@@ -73,11 +76,16 @@ def select_items(
 
 
 def build_digest(
-    connection: sqlite3.Connection, settings: Settings, llm: LLM, now: datetime
+    connection: sqlite3.Connection,
+    settings: Settings,
+    llm: LLM,
+    start: datetime,
+    end: datetime,
 ) -> Digest:
-    """The digest of `select_items`, with summaries."""
-    selection = select_items(connection, settings, llm, now)
-    items = summarize(connection, selection.items, llm, now)
+    """The digest of `select_items`, with summaries, and the enabled sources that are failing."""
+    selection = select_items(connection, settings, llm, start, end)
+    items = summarize(connection, selection.items, llm, end)
+    sources = {source.id: source for source in settings.sources if source.enabled}
     return Digest(
         start=selection.start,
         end=selection.end,
@@ -86,4 +94,9 @@ def build_digest(
         collected=selection.collected,
         considered=selection.considered,
         llm=llm.report(),
+        failing_sources=tuple(
+            (sources[failure.source_id], failure)
+            for failure in failing_sources(connection)
+            if failure.source_id in sources
+        ),
     )

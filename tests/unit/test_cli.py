@@ -1,15 +1,25 @@
 from contextlib import closing
 from datetime import UTC, datetime, timedelta
+from functools import partial
 from pathlib import Path
+from typing import Any
 
+import httpx
 import pytest
 from fake_api import FakeAPI, api_error, rate_every_article, summary
 from pydantic import SecretStr
 
-from engineering_digest import llm
+from engineering_digest import cli, llm
 from engineering_digest.cli import main
+from engineering_digest.collect import SourceResult, collect
 from engineering_digest.settings import LLMConfig, load_settings
-from engineering_digest.storage import Article, open_database, store_articles
+from engineering_digest.storage import (
+    Article,
+    open_database,
+    record_digest,
+    store_articles,
+    take_run_lock,
+)
 
 
 def store(root: Path, *titles: str) -> None:
@@ -184,3 +194,158 @@ def test_a_config_error_exits_1_naming_the_file(
 
     assert exit_info.value.code == 1
     assert capsys.readouterr().err.startswith("config/sources.yaml: ")
+
+
+def serve(monkeypatch: pytest.MonkeyPatch, status: int) -> list[httpx.Request]:
+    """Answer every feed request `collect` sends with `status`; returns the requests."""
+    requests: list[httpx.Request] = []
+
+    def respond(request: httpx.Request) -> httpx.Response:
+        requests.append(request)
+        return httpx.Response(status)
+
+    transport = httpx.MockTransport(respond)
+    monkeypatch.setattr(cli, "collect", partial(collect, transport=transport))
+    return requests
+
+
+def runs(root: Path) -> list[tuple[Any, ...]]:
+    """Each run's command, counts, cost and error, oldest first; asserts each has finished."""
+    with closing(open_database(root)) as connection:
+        rows: list[tuple[Any, ...]] = connection.execute(
+            "SELECT command, new_articles, failed_sources, considered, selected,"
+            " digest_id, llm_requests, input_tokens, output_tokens, estimated_cost,"
+            " error, finished_at IS NOT NULL FROM runs ORDER BY id"
+        ).fetchall()
+    assert all(row[-1] for row in rows)
+    return [row[:-1] for row in rows]
+
+
+def digest_ended(root: Path, age: timedelta) -> None:
+    """Record a delivered digest whose window ended `age` ago."""
+    end = datetime.now(UTC) - age
+    with closing(open_database(root)) as connection:
+        record_digest(connection, end - timedelta(days=7), end, Path("x.html"), [], end)
+
+
+def test_run_collects_writes_the_digest_and_records_the_run(
+    root: Path, capsys: pytest.CaptureFixture[str], monkeypatch: pytest.MonkeyPatch
+) -> None:
+    with_key(root)
+    use(FakeAPI(rate_every_article("ai-coding-tools"), summary()), monkeypatch)
+    feeds = serve(monkeypatch, 304)
+    store(root, "Quarterly notes")
+
+    main(["run"], root)
+
+    enabled = [source for source in load_settings(root).sources if source.enabled]
+    assert len(feeds) == len(enabled)
+    output = capsys.readouterr().out.splitlines()
+    assert output[0] == f"{enabled[0].name}: 0 new"
+    assert output[-1].startswith("Wrote data/digests/")
+    [(*counts, cost, error)] = runs(root)
+    assert counts == ["run", 0, 0, 1, 1, 1, 2, 2000, 200]
+    # 1,000 and 100 tokens each at Haiku's and Opus's prices.
+    assert cost == pytest.approx((100 + 50 + 4000 + 2000) / 1_000_000)
+    assert error is None
+
+
+def test_a_second_run_in_the_same_week_collects_but_writes_no_digest(
+    root: Path, capsys: pytest.CaptureFixture[str], monkeypatch: pytest.MonkeyPatch
+) -> None:
+    serve(monkeypatch, 304)
+    store(root, "Claude Code agents ship")
+    main(["run"], root)
+    capsys.readouterr()
+
+    main(["run"], root)
+
+    output = capsys.readouterr().out
+    assert "No digest is due until " in output and "Wrote" not in output
+    assert len(list((root / "data" / "digests").glob("*.html"))) == 1
+    assert [row[:6] for row in runs(root)] == [
+        ("run", 0, 0, 1, 1, 1),
+        ("run", 0, 0, None, None, None),
+    ]
+
+
+def test_digest_waits_until_due_unless_forced(
+    root: Path, capsys: pytest.CaptureFixture[str]
+) -> None:
+    store(root, "Claude Code agents ship")
+    digest_ended(root, timedelta(days=3))
+
+    main(["digest"], root)
+
+    assert "No digest is due until " in capsys.readouterr().out
+    assert not (root / "data" / "digests").exists()
+    main(["digest", "--force"], root)
+    assert "Wrote data/digests/" in capsys.readouterr().out
+
+
+def test_digest_covers_the_articles_since_the_last_digest(
+    root: Path, capsys: pytest.CaptureFixture[str]
+) -> None:
+    store(root, "Claude Code agents ship")  # An hour old.
+    digest_ended(root, timedelta(minutes=30))
+
+    main(["digest", "--force"], root)
+
+    assert capsys.readouterr().out.endswith(": 0 items from 0 considered\n")
+
+
+def test_a_run_while_the_lock_is_held_exits_without_doing_anything(
+    root: Path, capsys: pytest.CaptureFixture[str], monkeypatch: pytest.MonkeyPatch
+) -> None:
+    feeds = serve(monkeypatch, 304)
+    with closing(open_database(root)) as connection:
+        take_run_lock(connection, datetime.now(UTC) - timedelta(hours=1))
+
+    with pytest.raises(SystemExit) as exit_info:
+        main(["run"], root)
+
+    assert exit_info.value.code == 1
+    assert capsys.readouterr().err.startswith("Another run is in progress")
+    assert feeds == [] and runs(root) == []
+
+
+def test_a_lock_left_by_a_crashed_run_does_not_block_later_runs(
+    root: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    feeds = serve(monkeypatch, 304)
+    with closing(open_database(root)) as connection:
+        take_run_lock(connection, datetime.now(UTC) - timedelta(hours=7))
+
+    main(["run"], root)
+
+    assert feeds and len(runs(root)) == 1
+
+
+def test_an_error_is_recorded_with_the_run_and_releases_the_lock(
+    root: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    def broken_collect(*_arguments: object) -> list[SourceResult]:
+        raise RuntimeError("disk full")
+
+    monkeypatch.setattr(cli, "collect", broken_collect)
+
+    with pytest.raises(RuntimeError, match="disk full"):
+        main(["run"], root)
+
+    [row] = runs(root)
+    assert row[-1] == "RuntimeError: disk full"
+    serve(monkeypatch, 304)
+    main(["collect"], root)
+    assert [row[0] for row in runs(root)] == ["run", "collect"]
+
+
+def test_failing_sources_are_counted_in_the_run(
+    root: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    feeds = serve(monkeypatch, 500)
+
+    main(["collect"], root)
+
+    assert runs(root) == [
+        ("collect", 0, len(feeds), None, None, None, None, None, None, None, None)
+    ]

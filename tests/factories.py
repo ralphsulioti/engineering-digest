@@ -9,6 +9,8 @@ from engineering_digest.settings import Source
 from engineering_digest.storage import Article
 
 NOW = datetime(2026, 12, 20, 12, 0, tzinfo=UTC)
+# The start of a digest window of a week, ending at NOW.
+WEEK_BEFORE_NOW = NOW - timedelta(days=7)
 
 
 def source(
