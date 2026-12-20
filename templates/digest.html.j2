@@ -1,0 +1,100 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+{% set period = digest.start | day ~ " – " ~ digest.end | day(with_year=True) %}
+<title>Engineering Digest · {{ period }}</title>
+<style>
+  :root {
+    --bg: #f6f7f9;
+    --card: #ffffff;
+    --text: #1d2330;
+    --muted: #5c6577;
+    --rule: #e3e6eb;
+    --link: #1f5fbf;
+  }
+  @media (prefers-color-scheme: dark) {
+    :root {
+      --bg: #14171c;
+      --card: #1c2027;
+      --text: #e6e9ef;
+      --muted: #9aa3b2;
+      --rule: #2c323c;
+      --link: #7fb0ff;
+    }
+  }
+  body {
+    margin: 0;
+    background: var(--bg);
+    color: var(--text);
+    font: 16px/1.55 -apple-system, "Segoe UI", Roboto, Helvetica, Arial, sans-serif;
+  }
+  .page { max-width: 680px; margin: 0 auto; padding: 24px 16px 40px; }
+  header h1 { margin: 0; font-size: 26px; }
+  header p { margin: 4px 0 0; color: var(--muted); }
+  h2 {
+    margin: 32px 0 12px;
+    font-size: 13px;
+    letter-spacing: 0.06em;
+    text-transform: uppercase;
+    color: var(--muted);
+    border-bottom: 1px solid var(--rule);
+    padding-bottom: 6px;
+  }
+  article {
+    background: var(--card);
+    border: 1px solid var(--rule);
+    border-radius: 8px;
+    padding: 16px 18px;
+    margin-bottom: 14px;
+  }
+  article h3 { margin: 0 0 4px; font-size: 18px; line-height: 1.35; overflow-wrap: anywhere; }
+  article h3 a { color: var(--text); text-decoration: none; }
+  article h3 a:hover { color: var(--link); text-decoration: underline; }
+  .meta { font-size: 13px; color: var(--muted); margin-bottom: 10px; }
+  article p { margin: 0; }
+  .quiet { margin-top: 32px; color: var(--muted); }
+  a { color: var(--link); }
+  footer {
+    margin-top: 32px;
+    padding-top: 12px;
+    border-top: 1px solid var(--rule);
+    font-size: 13px;
+    color: var(--muted);
+  }
+  footer p { margin: 0 0 6px; }
+</style>
+</head>
+<body>
+<div class="page">
+
+  <header>
+    <h1>Engineering Digest</h1>
+    <p>{{ period }} · {{ digest.selected }} {{ "item" if digest.selected == 1 else "items" }}</p>
+  </header>
+
+{% for section in digest.sections %}
+  <h2>{{ section.label }}</h2>
+
+  {% for item in section.items %}
+  <article>
+    <h3><a href="{{ item.url }}">{{ item.headline }}</a></h3>
+    <div class="meta">{{ item.source_name }}{% if item.rollup_label %} ({{ item.rollup_label }}){% endif %} · {{ item.published_at | day }}</div>
+    {% if item.snippet %}
+    <p>{{ item.snippet }}</p>
+    {% endif %}
+  </article>
+
+  {% endfor %}
+{% else %}
+  <p class="quiet">A quiet week: none of the {{ digest.considered }} articles considered cleared the bar.</p>
+{% endfor %}
+  <footer>
+    <p>Covers {{ period }}. {{ digest.collected }} articles collected from {{ digest.source_count }} sources, {{ digest.considered }} considered, {{ digest.selected }} selected.</p>
+    <p>Generated {{ digest.end | day(with_year=True) }} by engineering-digest.</p>
+  </footer>
+
+</div>
+</body>
+</html>

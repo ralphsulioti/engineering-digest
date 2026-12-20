@@ -32,7 +32,6 @@ sources:
     url: https://cursor.com/changelog/rss.xml
     kind: primary
     credibility: 4
-    rollup: true
     topics: [ai-coding-tools]
 
   - id: github-changelog
@@ -92,5 +91,4 @@ sources:
     url: https://blog.python.org/feeds/posts/default
     kind: primary
     credibility: 5
-    rollup: true
     topics: [your-stack]
